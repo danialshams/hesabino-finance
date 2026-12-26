@@ -1,4 +1,5 @@
 /** Browser-only, isolated public demo. No request is sent to a financial API. */
+import { buildAccountBalances, buildLedgerRows } from './report-balances.ts';
 type Item = Record<string, any>;
 type DemoData = Record<string, Item[]>;
 type DemoState = Record<string, DemoData>;
@@ -56,24 +57,36 @@ function generate(orgIndex: number): DemoData {
   const audit=Array.from({length:105},(_,i)=>({id:id('audit',i),orgId,action:['CREATE','UPDATE','POST','VIEW','REVERSE'][i%5],entity:['invoice','journal','movement','budget','party'][i%5],entityId:id('audit-entity',i),actorId:`demo-staff${i%8}`,occurredAt:dateShift(-i)}));
   return {accounts,journals,parties,invoices,treasury,movements,budgets,periods,centers,projects,recurring,installments,statements,members,audit,branches};
 }
-function getState(): DemoState {
-  try { const data=localStorage.getItem(KEY);if(data) {const parsed=JSON.parse(data) as DemoState;if(parsed[DEMO_ORGS[0].id]?.journals?.length)return parsed;} } catch{}
-  return Object.fromEntries(DEMO_ORGS.map((org,i)=>[org.id,generate(i)]));
+const REQUIRED_COLLECTIONS=['accounts','journals','parties','invoices','treasury','movements','budgets','periods','centers','projects','recurring','installments','statements','members','audit','branches'] as const;
+function isValidDemoState(value:unknown):value is DemoState {
+ if(!value||typeof value!=='object')return false;
+ const state=value as DemoState;
+ return DEMO_ORGS.every(org=>{const data=state[org.id];return !!data&&REQUIRED_COLLECTIONS.every(key=>Array.isArray(data[key]))&&data.accounts.length>0&&data.journals.length>0&&data.invoices.length>0;});
 }
-function save(state: DemoState){try{localStorage.setItem(KEY,JSON.stringify(state));}catch{/* Quota/private mode: demo remains navigable */}}
+function getState(): DemoState {
+ try{const data=localStorage.getItem(KEY);if(data){const parsed:unknown=JSON.parse(data);if(isValidDemoState(parsed))return parsed;}}catch{}
+ return Object.fromEntries(DEMO_ORGS.map((org,i)=>[org.id,generate(i)]));
+}
+function save(state:DemoState){
+ try{localStorage.setItem(KEY,JSON.stringify(state));}
+ catch{throw new Error('ذخیره تغییرات در این مرورگر ممکن نشد. فضای ذخیره‌سازی را بررسی کنید یا دسترسی مرورگر به داده‌های سایت را فعال کنید.');}
+}
 export function resetPublicDemo(){try{localStorage.removeItem(KEY);}catch{}}
 const asRow=(x: Item)=>(x && typeof x==='object'?x:{});
 function report(collections: DemoData,type: string, q:URLSearchParams):Item {
   const from=q.get('from')||'1900-01-01',to=q.get('to')||'2100-01-01';
   const accountById=new Map(collections.accounts.map(a=>[a.id,a]));
-  const active=collections.journals.filter(j=>j.status!=='DRAFT' && j.bookedAt>=from && j.bookedAt<=to);
-  const ledger: Array<{journalId:string;accountId:string;code:string;name:string;date:string;memo:string;number:string|null;debit:bigint;credit:bigint;centerId:string|null;projectId:string|null}>=active.flatMap(j=>j.lines.map((l:Item)=>({journalId:j.id,accountId:l.accountId,code:accountById.get(l.accountId)?.code,name:accountById.get(l.accountId)?.name,date:j.bookedAt,memo:j.memo,number:j.number,debit:safe(l.debit),credit:safe(l.credit),centerId:l.centerId,projectId:l.projectId})));
-  const byAccount: Array<Item & {debit:bigint;credit:bigint;balance:bigint}>=collections.accounts.map(a=>{const xs=ledger.filter(l=>l.accountId===a.id),debit=xs.reduce<bigint>((t,l)=>t+l.debit,0n),credit=xs.reduce<bigint>((t,l)=>t+l.credit,0n),balance=debit-credit;return {...a,debit,credit,balance};});
+  const eligible=collections.journals.filter(j=>j.status!=='DRAFT'&&j.bookedAt<=to);
+  const openingJournals=eligible.filter(j=>j.bookedAt<from),active=eligible.filter(j=>j.bookedAt>=from);
+  type DemoLedgerLine={journalId:string;accountId:string;code:string;name:string;date:string;memo:string;number:string|null;debit:bigint;credit:bigint;centerId:string|null;projectId:string|null};
+  const toLines=(items:Item[]):DemoLedgerLine[]=>items.flatMap(j=>j.lines.map((l:Item)=>({journalId:j.id,accountId:l.accountId,code:accountById.get(l.accountId)?.code,name:accountById.get(l.accountId)?.name,date:j.bookedAt,memo:j.memo,number:j.number,debit:safe(l.debit),credit:safe(l.credit),centerId:l.centerId,projectId:l.projectId})));
+  const ledger=toLines(active),openingLedger=toLines(openingJournals);
+  const byAccount=buildAccountBalances(collections.accounts,ledger,type==='income'?[]:openingLedger);
   const compact=(x:Item)=>Object.fromEntries(Object.entries(x).map(([k,v])=>[k,typeof v==='bigint'?serial(v):v]));
   const revenue=byAccount.filter(a=>a.type==='REVENUE').reduce<bigint>((t,a)=>t-a.balance,0n),expenses=byAccount.filter(a=>a.type==='EXPENSE').reduce<bigint>((t,a)=>t+a.balance,0n);
-  if(type==='trial')return {type,rows:byAccount.filter(a=>a.debit||a.credit).map(a=>compact({code:a.code,name:a.name,debit:a.debit,credit:a.credit,closingDebit:a.balance>0n?a.balance:0n,closingCredit:a.balance<0n?-a.balance:0n})),totalDebit:serial(ledger.reduce<bigint>((t,l)=>t+l.debit,0n)),totalCredit:serial(ledger.reduce<bigint>((t,l)=>t+l.credit,0n))};
+  if(type==='trial')return {type,rows:byAccount.filter(a=>a.openingDebit||a.openingCredit||a.debit||a.credit).map(a=>compact({code:a.code,name:a.name,openingDebit:a.openingDebit,openingCredit:a.openingCredit,debit:a.debit,credit:a.credit,closingDebit:a.balance>0n?a.balance:0n,closingCredit:a.balance<0n?-a.balance:0n})),totalDebit:serial(ledger.reduce<bigint>((t,l)=>t+l.debit,0n)),totalCredit:serial(ledger.reduce<bigint>((t,l)=>t+l.credit,0n))};
   if(type==='income')return {type,revenue:serial(revenue),expenses:serial(expenses),profit:serial(revenue-expenses),rows:byAccount.filter(a=>a.type==='REVENUE'||a.type==='EXPENSE').map(a=>compact({code:a.code,name:a.name,debit:a.debit,credit:a.credit,balance:a.balance}))};
-  if(type==='ledger'){let running=0n;return {type,rows:ledger.filter(l=>!q.get('accountId')||q.get('accountId')===l.accountId).map(l=>{running+=l.debit-l.credit;return compact({...l,balance:running});})};}
+  if(type==='ledger'){const selected=ledger.filter(l=>!q.get('accountId')||q.get('accountId')===l.accountId).sort((a,b)=>a.date.localeCompare(b.date)||a.journalId.localeCompare(b.journalId));const opening=openingLedger.filter(l=>!q.get('accountId')||q.get('accountId')===l.accountId);return {type,rows:buildLedgerRows(selected,opening).map(compact)};}
   if(type==='balance'){const sum=(t:string,sign:bigint)=>byAccount.filter(a=>a.type===t).reduce<bigint>((n,a)=>n+a.balance*sign,0n);return {type,assets:serial(sum('ASSET',1n)),liabilities:serial(sum('LIABILITY',-1n)),equity:serial(sum('EQUITY',-1n)),operatingProfit:serial(revenue-expenses),rows:byAccount.filter(a=>['ASSET','LIABILITY','EQUITY'].includes(a.type)).map(a=>compact({code:a.code,name:a.name,type:a.type,balance:a.balance}))};}
   if(type==='aging')return {type,rows:collections.invoices.filter(i=>i.status!=='DRAFT'&&safe(i.total)>safe(i.paid)).map(i=>({number:i.number,party:i.party.name,kind:i.kind,dueAt:i.dueAt,total:i.total,paid:i.paid,balance:serial(safe(i.total)-safe(i.paid)),daysOverdue:Math.max(0,Math.floor((new Date().valueOf()-new Date(i.dueAt).valueOf())/86400000))}))};
   if(type==='cashflow'){const xs=collections.movements.filter(m=>m.status==='POSTED'&&m.occurredAt>=from&&m.occurredAt<=to),receipt=xs.filter(m=>m.kind==='RECEIPT').reduce<bigint>((n,m)=>n+safe(m.amount),0n),payment=xs.filter(m=>m.kind==='PAYMENT').reduce<bigint>((n,m)=>n+safe(m.amount),0n);return {type,receipt:serial(receipt),payment:serial(payment),net:serial(receipt-payment),rows:xs.map(m=>({date:m.occurredAt,kind:m.kind,amount:m.amount,memo:m.memo}))};}

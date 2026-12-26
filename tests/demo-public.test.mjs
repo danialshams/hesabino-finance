@@ -39,3 +39,44 @@ test('public demo rejects unbalanced journal posting',async()=>{
  await demoApi(`${base}journals/${draft.id}/save`,{method:'POST',body:{orgId,lines:draft.lines.map((l,i)=>({...l,credit:i===1?'1':l.credit}))}});
  await assert.rejects(()=>demoApi(`${base}journals/${draft.id}/post`,{method:'POST',body:{orgId}}),/تراز/);
 });
+
+test('trial balance includes prior-period opening balances',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id,journals=await demoApi(base+`journals?orgId=${orgId}`);
+ const dates=journals.filter(j=>j.status==='POSTED').map(j=>j.bookedAt).sort(),from=dates[Math.floor(dates.length*.65)];
+ const report=await demoApi(base+`reports?orgId=${orgId}&type=trial&from=${from}&to=2100-01-01`);
+ const prior=journals.filter(j=>j.status!=='DRAFT'&&j.bookedAt<from),expected=new Map();
+ for(const j of prior)for(const l of j.lines)expected.set(l.accountId,(expected.get(l.accountId)||0n)+BigInt(l.debit)-BigInt(l.credit));
+ const accounts=await demoApi(base+`accounts?orgId=${orgId}`),account=accounts.find(a=>expected.has(a.id)),row=report.rows.find(x=>x.code===account.code);
+ assert(row);assert.equal(BigInt(row.openingDebit)-BigInt(row.openingCredit),expected.get(account.id));
+});
+test('corruption in either organization resets both demo datasets',async()=>{
+ resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id;
+ await demoApi(base+'parties',{method:'POST',body:{orgId:org0,name:'temporary',kind:'CUSTOMER'}});
+ const key='hesabino_public_demo_v2',stored=JSON.parse(memory.get(key));stored[org1].journals=[];memory.set(key,JSON.stringify(stored));
+ assert((await demoApi(base+`journals?orgId=${org0}`)).length>=150);
+ assert((await demoApi(base+`journals?orgId=${org1}`)).length>=150);
+ assert(!(await demoApi(base+`parties?orgId=${org0}`)).some(x=>x.name==='temporary'));
+});
+test('localStorage write failures produce a visible Persian error',async()=>{
+ resetPublicDemo();const original=globalThis.localStorage.setItem;globalThis.localStorage.setItem=()=>{throw new Error('quota exceeded');};
+ try{await assert.rejects(()=>demoApi(base+'parties',{method:'POST',body:{orgId:DEMO_ORGS[0].id,name:'not saved',kind:'CUSTOMER'}}),/ذخیره تغییرات/);}
+ finally{globalThis.localStorage.setItem=original;}
+});
+
+test('demo ledger running balances stay isolated per account and include opening activity',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id,from='1900-01-01',to='2100-01-01';
+ const journals=await demoApi(base+`journals?orgId=${orgId}`),accounts=await demoApi(base+`accounts?orgId=${orgId}`);
+ const byId=new Map(accounts.map(a=>[a.id,a])),expected=new Map();
+ const lines=journals.filter(j=>j.status!=='DRAFT').flatMap(j=>j.lines.map(l=>({date:j.bookedAt,journalId:j.id,accountId:l.accountId,debit:BigInt(l.debit),credit:BigInt(l.credit)}))).sort((a,b)=>a.date.localeCompare(b.date)||a.journalId.localeCompare(b.journalId));
+ const report=await demoApi(base+`reports?orgId=${orgId}&type=ledger&from=${from}&to=${to}`);
+ assert.equal(report.rows.length,lines.length);
+ for(let i=0;i<lines.length;i++){const l=lines[i],balance=(expected.get(l.accountId)||0n)+l.debit-l.credit;expected.set(l.accountId,balance);assert.equal(BigInt(report.rows[i].balance),balance);assert(byId.has(l.accountId));}
+});
+test('demo income report excludes activity before the selected period',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id,journals=await demoApi(base+`journals?orgId=${orgId}`),accounts=await demoApi(base+`accounts?orgId=${orgId}`);
+ const from=journals.filter(j=>j.status==='POSTED').map(j=>j.bookedAt).sort()[Math.floor(journals.length*.65)],types=new Map(accounts.map(a=>[a.id,a.type]));
+ let revenue=0n,expenses=0n;
+ for(const j of journals.filter(j=>j.status!=='DRAFT'&&j.bookedAt>=from))for(const l of j.lines){const debit=BigInt(l.debit),credit=BigInt(l.credit);if(types.get(l.accountId)==='REVENUE')revenue+=credit-debit;if(types.get(l.accountId)==='EXPENSE')expenses+=debit-credit;}
+ const report=await demoApi(base+`reports?orgId=${orgId}&type=income&from=${from}&to=2100-01-01`);
+ assert.equal(BigInt(report.revenue),revenue);assert.equal(BigInt(report.expenses),expenses);assert.equal(BigInt(report.profit),revenue-expenses);
+});

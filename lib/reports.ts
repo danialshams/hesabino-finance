@@ -1,6 +1,7 @@
 import { AccountType } from '@prisma/client';
 import { prisma } from './prisma';
 import { toIsoDate } from './money';
+import { buildAccountBalances, buildLedgerRows } from './report-balances';
 
 type LedgerLine = { accountId: string; centerId:string|null; projectId:string|null; debit: bigint; credit: bigint; date: Date; memo: string; number: string | null; journalId: string };
 export async function financialReport(orgId: string, type: string, fromRaw?: string|null, toRaw?:string|null, accountId?:string|null) {
@@ -8,23 +9,24 @@ export async function financialReport(orgId: string, type: string, fromRaw?: str
   if(from>to) throw new Error('تاریخ شروع بعد از پایان است');
   const [accounts,journals,invoices,movements,budgets] = await Promise.all([
     prisma.account.findMany({where:{orgId},orderBy:{code:'asc'}}),
-    prisma.journal.findMany({where:{orgId,status:{in:['POSTED','REVERSED']},bookedAt:{gte:from,lte:to}},include:{lines:true},orderBy:[{bookedAt:'asc'},{number:'asc'}]}),
+    prisma.journal.findMany({where:{orgId,status:{in:['POSTED','REVERSED']},bookedAt:{gte:(type==='trial'||type==='ledger')?new Date('2000-01-01'):from,lte:to}},include:{lines:true},orderBy:[{bookedAt:'asc'},{number:'asc'}]}),
     prisma.invoice.findMany({where:{orgId,status:{in:['ISSUED','PARTIAL','PAID']}} ,include:{party:true}}),
     prisma.treasuryMovement.findMany({where:{orgId,status:'POSTED',occurredAt:{gte:from,lte:to}},orderBy:{occurredAt:'asc'}}),
     prisma.budget.findMany({where:{orgId}})
   ]);
   const lines:LedgerLine[]=journals.flatMap(j=>j.lines.map(l=>({accountId:l.accountId,debit:l.debit,credit:l.credit,date:j.bookedAt,memo:j.memo,number:j.number,journalId:j.id,centerId:l.centerId,projectId:l.projectId})));
-  const totals=new Map(accounts.map(a=>[a.id,{accountId:a.id,code:a.code,name:a.name,type:a.type,debit:0n,credit:0n,balance:0n}]));
-  for(const l of lines){ const row=totals.get(l.accountId);if(row){row.debit+=l.debit;row.credit+=l.credit;row.balance+=l.debit-l.credit;} }
-  const rows=[...totals.values()];
-  if(type==='ledger'){
-    const selected=accountId ? accounts.find(a=>a.id===accountId):null;
-    if(accountId && !selected) throw new Error('حساب انتخاب‌شده معتبر نیست');
-    let balance=0n;
-    return {type, account:selected,rows:lines.filter(l=>!accountId||l.accountId===accountId).map(l=>{balance+=l.debit-l.credit;return {...l,balance};})};
-  }
+  const openingLines=(type==='trial'||type==='ledger')?lines.filter(l=>l.date<from):[];
+  const periodLines=lines.filter(l=>l.date>=from);
+  const reportLines=(type==='trial'||type==='ledger'||type==='income')?periodLines:lines;
+  const rows=buildAccountBalances(accounts.map(a=>({id:a.id,accountId:a.id,code:a.code,name:a.name,type:a.type})),reportLines,openingLines);
   if(type==='trial'){
-    return {type, rows:rows.filter(x=>x.debit!==0n||x.credit!==0n).map(x=>({...x,closingDebit:x.balance>0n?x.balance:0n,closingCredit:x.balance<0n?-x.balance:0n})),totalDebit:rows.reduce((a,r)=>a+r.debit,0n),totalCredit:rows.reduce((a,r)=>a+r.credit,0n)};
+    return {type,rows:rows.filter(x=>x.openingDebit!==0n||x.openingCredit!==0n||x.debit!==0n||x.credit!==0n).map(x=>({...x,closingDebit:x.balance>0n?x.balance:0n,closingCredit:x.balance<0n?-x.balance:0n})),totalDebit:rows.reduce((a,r)=>a+r.debit,0n),totalCredit:rows.reduce((a,r)=>a+r.credit,0n)};
+  }
+  if(type==='ledger'){
+    const selected=accounts.find(a=>a.id===accountId)||null;
+    if(accountId&&!selected)throw new Error('حساب انتخاب‌شده معتبر نیست');
+    const selectedLines=periodLines.filter(l=>!accountId||l.accountId===accountId);
+    return {type,account:selected,rows:buildLedgerRows(selectedLines,openingLines)};
   }
   if(type==='income'){
     const revenue=rows.filter(r=>r.type==='REVENUE').reduce((a,r)=>a-r.balance,0n);
