@@ -1,5 +1,5 @@
 /** Browser-only, isolated public demo. No request is sent to a financial API. */
-import { buildAccountBalances, buildLedgerRows } from './report-balances';
+import { buildAccountBalances, buildLedgerRows } from './report-balances.ts';
 type Item = Record<string, any>;
 type DemoData = Record<string, Item[]>;
 type DemoState = Record<string, DemoData>;
