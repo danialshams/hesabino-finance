@@ -19,6 +19,9 @@ export async function financialReport(orgId: string, type: string, fromRaw?: str
   const periodLines=lines.filter(l=>l.date>=from);
   const reportLines=(type==='trial'||type==='ledger'||type==='income')?periodLines:lines;
   const rows=buildAccountBalances(accounts.map(a=>({id:a.id,accountId:a.id,code:a.code,name:a.name,type:a.type})),reportLines,openingLines);
+  if(type==='trial'){
+    return {type,rows:rows.filter(x=>x.openingDebit!==0n||x.openingCredit!==0n||x.debit!==0n||x.credit!==0n).map(x=>({...x,closingDebit:x.balance>0n?x.balance:0n,closingCredit:x.balance<0n?-x.balance:0n})),totalDebit:rows.reduce((a,r)=>a+r.debit,0n),totalCredit:rows.reduce((a,r)=>a+r.credit,0n)};
+  }
   if(type==='ledger'){
     const selected=accounts.find(a=>a.id===accountId)||null;
     if(accountId&&!selected)throw new Error('حساب انتخاب‌شده معتبر نیست');
