@@ -61,7 +61,7 @@ const REQUIRED_COLLECTIONS=['accounts','journals','parties','invoices','treasury
 function isValidDemoState(value:unknown):value is DemoState {
  if(!value||typeof value!=='object')return false;
  const state=value as DemoState;
- return DEMO_ORGS.every(org=>{const data=state[org.id];return !!data&&REQUIRED_COLLECTIONS.every(key=>Array.isArray(data[key]))&&data.accounts.length>=18&&data.journals.length>=150&&data.invoices.length>=120&&data.parties.length>=60;});
+ return DEMO_ORGS.every(org=>{const data=state[org.id];return !!data&&REQUIRED_COLLECTIONS.every(key=>Array.isArray(data[key]))&&data.accounts.length>0&&data.journals.length>0&&data.invoices.length>0;});
 }
 function getState(): DemoState {
  try{const data=localStorage.getItem(KEY);if(data){const parsed:unknown=JSON.parse(data);if(isValidDemoState(parsed))return parsed;}}catch{}
