@@ -70,7 +70,7 @@ test('PostgreSQL integration: balanced entries, immutable postings, reversals, t
   assert.equal(fullyPaid.paid, fullyPaid.total);
   await assert.rejects(prisma.invoiceLine.updateMany({ where: { invoiceId: draftInvoice.id }, data: { description: 'ویرایش غیرمجاز' } }), /immutable/i);
 
-  const report = await financialReport(org.id, 'trial') as { totalDebit: bigint; totalCredit: bigint };
+  const report = await financialReport(org.id, 'trial') as unknown as { totalDebit: bigint; totalCredit: bigint };
   assert.equal(report.totalDebit, report.totalCredit, 'debits equal credits across all posted journals');
   assert.ok(report.totalDebit > 0n);
   const period = await prisma.fiscalPeriod.findFirstOrThrow({ where: { orgId: org.id } });
