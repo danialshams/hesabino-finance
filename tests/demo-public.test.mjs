@@ -74,6 +74,25 @@ test('public demo rejects cross-organization ownership in every collection',asyn
  }
 });
 
+test('demo rejects cross-organization references and invalid journal account IDs',async()=>{
+ resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id;
+ const localAccounts=await demoApi(base+`accounts?orgId=${org0}`);
+ const foreignAccounts=await demoApi(base+`accounts?orgId=${org1}`);
+ await assert.rejects(()=>demoApi(base+'journals',{method:'POST',body:{orgId:org0,memo:'ارجاع نامعتبر',bookedAt:'2026-12-27',lines:[{accountId:foreignAccounts[0].id,debit:'1000',credit:'0'},{accountId:localAccounts[0].id,debit:'0',credit:'1000'}]}}),/حساب\\/مرکز\\/پروژه|ارتباط رکورد/);
+ const invoice=(await demoApi(base+`invoices?orgId=${org0}`))[0];
+ const foreignParty=(await demoApi(base+`parties?orgId=${org1}`))[0];
+ await assert.rejects(()=>demoApi(base+`invoices/${invoice.id}`,{method:'PATCH',body:{orgId:org0,partyId:foreignParty.id}}),/ارتباط رکورد/);
+});
+test('hydration resets demo state when a same-org record points to another organization',async()=>{
+ resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id,key='hesabino_public_demo_v2';
+ await demoApi(base+`parties?orgId=${org0}`);
+ const stored=JSON.parse(memory.get(key));
+ stored[org0].invoices[0].partyId=stored[org1].parties[0].id;
+ memory.set(key,JSON.stringify(stored));
+ const rows=await demoApi(base+`invoices?orgId=${org0}`);
+ assert(rows.every(row=>stored[org0].parties.some(p=>p.id===row.partyId)));
+});
+
 test('localStorage write failures produce a visible Persian error',async()=>{
  resetPublicDemo();const original=globalThis.localStorage.setItem;globalThis.localStorage.setItem=()=>{throw new Error('quota exceeded');};
  try{await assert.rejects(()=>demoApi(base+'parties',{method:'POST',body:{orgId:DEMO_ORGS[0].id,name:'not saved',kind:'CUSTOMER'}}),/ذخیره تغییرات/);}
