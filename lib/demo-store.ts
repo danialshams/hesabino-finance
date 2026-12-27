@@ -167,7 +167,7 @@ export async function demoApi(path:string,opts?:{method?:string;body?:unknown}):
  }
  if(method==='DELETE'){
    if(!target)throw new Error('رکورد یافت نشد');if(['journals','invoices'].includes(resource)&&target.status!=='DRAFT')throw new Error('رکورد قطعی حذف نمی‌شود');
-   data[resource]=records.filter(r=>r.id!==target.id);save(state);return {success:true};
+   const nextData={...data,[resource]:records.filter(r=>r.id!==target.id)};if(!hasValidDemoRelations(nextData))throw new Error('این رکورد در اطلاعات دیگری استفاده شده و قابل حذف نیست');data[resource]=nextData[resource];save(state);return {success:true};
  }
  throw new Error('درخواست نسخه دمو پشتیبانی نمی‌شود');
 }
