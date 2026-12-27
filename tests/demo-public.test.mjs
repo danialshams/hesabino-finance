@@ -78,7 +78,7 @@ test('demo rejects cross-organization references and invalid journal account IDs
  resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id;
  const localAccounts=await demoApi(base+`accounts?orgId=${org0}`);
  const foreignAccounts=await demoApi(base+`accounts?orgId=${org1}`);
- await assert.rejects(()=>demoApi(base+'journals',{method:'POST',body:{orgId:org0,memo:'ارجاع نامعتبر',bookedAt:'2026-12-27',lines:[{accountId:foreignAccounts[0].id,debit:'1000',credit:'0'},{accountId:localAccounts[0].id,debit:'0',credit:'1000'}]}}),/حساب\\/مرکز\\/پروژه|ارتباط رکورد/);
+ await assert.rejects(()=>demoApi(base+'journals',{method:'POST',body:{orgId:org0,memo:'ارجاع نامعتبر',bookedAt:'2026-12-27',lines:[{accountId:foreignAccounts[0].id,debit:'1000',credit:'0'},{accountId:localAccounts[0].id,debit:'0',credit:'1000'}]}}),/حساب|مرکز|پروژه|ارتباط رکورد/);
  const invoice=(await demoApi(base+`invoices?orgId=${org0}`))[0];
  const foreignParty=(await demoApi(base+`parties?orgId=${org1}`))[0];
  await assert.rejects(()=>demoApi(base+`invoices/${invoice.id}`,{method:'PATCH',body:{orgId:org0,partyId:foreignParty.id}}),/ارتباط رکورد/);
