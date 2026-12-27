@@ -57,6 +57,23 @@ test('corruption in either organization resets both demo datasets',async()=>{
  assert((await demoApi(base+`journals?orgId=${org1}`)).length>=150);
  assert(!(await demoApi(base+`parties?orgId=${org0}`)).some(x=>x.name==='temporary'));
 });
+test('public demo rejects cross-organization ownership in every collection',async()=>{
+ const collections=['accounts','journals','parties','invoices','treasury','movements','budgets','periods','centers','projects','recurring','installments','statements','members','audit','branches'];
+ const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id,key='hesabino_public_demo_v2';
+ for(const collection of collections){
+  resetPublicDemo();
+  await demoApi(base+'parties',{method:'POST',body:{orgId:org0,name:'must be discarded',kind:'CUSTOMER'}});
+  const stored=JSON.parse(memory.get(key));
+  assert(stored[org1][collection].length>0,collection+' has a sample row');
+  stored[org1][collection][0].orgId=org0;
+  memory.set(key,JSON.stringify(stored));
+  const recovered=await demoApi(base+`parties?orgId=${org0}`);
+  assert(!recovered.some(x=>x.name==='must be discarded'),collection+' corruption resets both organizations');
+  const rows=await demoApi(base+`${collection}?orgId=${org1}`);
+  assert(rows.every(row=>row.orgId===org1),collection+' ownership is isolated');
+ }
+});
+
 test('localStorage write failures produce a visible Persian error',async()=>{
  resetPublicDemo();const original=globalThis.localStorage.setItem;globalThis.localStorage.setItem=()=>{throw new Error('quota exceeded');};
  try{await assert.rejects(()=>demoApi(base+'parties',{method:'POST',body:{orgId:DEMO_ORGS[0].id,name:'not saved',kind:'CUSTOMER'}}),/ذخیره تغییرات/);}
