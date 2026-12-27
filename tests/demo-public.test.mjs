@@ -93,6 +93,16 @@ test('hydration resets demo state when a same-org record points to another organ
  assert(rows.every(row=>stored[org0].parties.some(p=>p.id===row.partyId)));
 });
 
+test('demo refuses deleting an invoice referenced by movements or installments without resetting local edits',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id;
+ const invoice=(await demoApi(base+`invoices?orgId=${orgId}`))[0];
+ const markerName='local edit survives blocked delete';
+ await demoApi(base+'parties',{method:'POST',body:{orgId,name:markerName,kind:'CUSTOMER'}});
+ await assert.rejects(()=>demoApi(base+`invoices/${invoice.id}`,{method:'DELETE',body:{orgId}}),/قابل حذف نیست/);
+ assert((await demoApi(base+`invoices?orgId=${orgId}`)).some(row=>row.id===invoice.id));
+ assert((await demoApi(base+`parties?orgId=${orgId}`)).some(row=>row.name===markerName));
+});
+
 test('localStorage write failures produce a visible Persian error',async()=>{
  resetPublicDemo();const original=globalThis.localStorage.setItem;globalThis.localStorage.setItem=()=>{throw new Error('quota exceeded');};
  try{await assert.rejects(()=>demoApi(base+'parties',{method:'POST',body:{orgId:DEMO_ORGS[0].id,name:'not saved',kind:'CUSTOMER'}}),/ذخیره تغییرات/);}
