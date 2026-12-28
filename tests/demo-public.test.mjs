@@ -138,3 +138,14 @@ test('demo refuses deleting an account that still has child accounts',async()=>{
  assert(saved.some(row=>row.id===parent.id));
  assert.equal(saved.find(row=>row.id===child.id).parentId,parent.id);
 });
+
+
+test('demo refuses deleting an account used as a movement category account',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id;
+ const accounts=await demoApi(base+`accounts?orgId=${orgId}`);
+ const category=accounts.find(a=>a.code==='5104');
+ const movement=await demoApi(base+'movements',{method:'POST',body:{orgId,kind:'PAYMENT',amount:'1000',occurredAt:'2026-12-28',sourceId:(await demoApi(base+`treasury?orgId=${orgId}`))[0].id,categoryAccountId:category.id}});
+ await assert.rejects(()=>demoApi(base+`accounts/${category.id}`,{method:'DELETE',body:{orgId}}),/قابل حذف نیست/);
+ const saved=(await demoApi(base+`movements?orgId=${orgId}`)).find(row=>row.id===movement.id);
+ assert.equal(saved.categoryAccountId,category.id);
+});
