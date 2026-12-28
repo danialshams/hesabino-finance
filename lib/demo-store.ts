@@ -60,7 +60,8 @@ function generate(orgIndex: number): DemoData {
 const REQUIRED_COLLECTIONS=['accounts','journals','parties','invoices','treasury','movements','budgets','periods','centers','projects','recurring','installments','statements','members','audit','branches'] as const;
 function hasValidDemoRelations(data:DemoData):boolean {
  const has=(rows:Item[],id:unknown)=>id==null||id===''||rows.some(row=>row.id===id);
- return data.journals.every(j=>Array.isArray(j.lines)&&has(data.periods,j.periodId)&&j.lines.every((line:Item)=>has(data.accounts,line.accountId)&&has(data.centers,line.centerId)&&has(data.projects,line.projectId))) &&
+ return data.accounts.every(account=>has(data.accounts,account.parentId)) &&
+  data.journals.every(j=>Array.isArray(j.lines)&&has(data.periods,j.periodId)&&j.lines.every((line:Item)=>has(data.accounts,line.accountId)&&has(data.centers,line.centerId)&&has(data.projects,line.projectId))) &&
   data.invoices.every(row=>has(data.parties,row.partyId)&&has(data.journals,row.journalId)) &&
   data.treasury.every(row=>has(data.accounts,row.accountId)) &&
   data.movements.every(row=>has(data.treasury,row.sourceId)&&has(data.treasury,row.destinationId)&&has(data.parties,row.partyId)&&has(data.invoices,row.invoiceId)) &&
