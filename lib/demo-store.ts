@@ -64,7 +64,7 @@ function hasValidDemoRelations(data:DemoData):boolean {
   data.journals.every(j=>Array.isArray(j.lines)&&has(data.periods,j.periodId)&&j.lines.every((line:Item)=>has(data.accounts,line.accountId)&&has(data.centers,line.centerId)&&has(data.projects,line.projectId))) &&
   data.invoices.every(row=>has(data.parties,row.partyId)&&has(data.journals,row.journalId)) &&
   data.treasury.every(row=>has(data.accounts,row.accountId)) &&
-  data.movements.every(row=>has(data.treasury,row.sourceId)&&has(data.treasury,row.destinationId)&&has(data.parties,row.partyId)&&has(data.invoices,row.invoiceId)) &&
+  data.movements.every(row=>has(data.treasury,row.sourceId)&&has(data.treasury,row.destinationId)&&has(data.parties,row.partyId)&&has(data.invoices,row.invoiceId)&&has(data.accounts,row.categoryAccountId)) &&
   data.budgets.every(row=>has(data.accounts,row.accountId)&&has(data.centers,row.centerId)) &&
   data.installments.every(row=>has(data.invoices,row.invoiceId)) &&
   data.statements.every(row=>has(data.treasury,row.treasuryId)&&has(data.movements,row.movementId)) &&
