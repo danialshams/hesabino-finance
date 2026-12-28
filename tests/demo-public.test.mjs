@@ -127,3 +127,14 @@ test('demo income report excludes activity before the selected period',async()=>
  const report=await demoApi(base+`reports?orgId=${orgId}&type=income&from=${from}&to=2100-01-01`);
  assert.equal(BigInt(report.revenue),revenue);assert.equal(BigInt(report.expenses),expenses);assert.equal(BigInt(report.profit),revenue-expenses);
 });
+
+test('demo refuses deleting an account that still has child accounts',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id;
+ const accounts=await demoApi(base+`accounts?orgId=${orgId}`);
+ const parent=accounts[0];
+ const child=await demoApi(base+'accounts',{method:'POST',body:{orgId,code:'9901',name:'حساب فرزند آزمایشی',type:'ASSET',parentId:parent.id}});
+ await assert.rejects(()=>demoApi(base+`accounts/${parent.id}`,{method:'DELETE',body:{orgId}}),/قابل حذف نیست/);
+ const saved=await demoApi(base+`accounts?orgId=${orgId}`);
+ assert(saved.some(row=>row.id===parent.id));
+ assert.equal(saved.find(row=>row.id===child.id).parentId,parent.id);
+});
