@@ -84,6 +84,15 @@ test('demo rejects cross-organization references and invalid journal account IDs
  const foreignParty=(await demoApi(base+`parties?orgId=${org1}`))[0];
  await assert.rejects(()=>demoApi(base+`invoices/${invoice.id}`,{method:'PATCH',body:{orgId:org0,partyId:foreignParty.id}}),/ارتباط رکورد/);
 });
+test('hydration rejects missing required references in persisted demo records',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id,key='hesabino_public_demo_v2';
+ await demoApi(base+'parties',{method:'POST',body:{orgId,name:'initialize required reference fixture',kind:'CUSTOMER'}});
+ const stored=JSON.parse(memory.get(key));
+ stored[orgId].invoices[0].partyId=null;
+ memory.set(key,JSON.stringify(stored));
+ const invoices=await demoApi(base+`invoices?orgId=${orgId}`);
+ assert(invoices.every(row=>typeof row.partyId==='string'&&row.partyId.length>0));
+});
 test('hydration resets demo state when a same-org record points to another organization',async()=>{
  resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id,key='hesabino_public_demo_v2';
  await demoApi(base+'parties',{method:'POST',body:{orgId:org0,name:'initialize demo storage',kind:'CUSTOMER'}});
