@@ -58,10 +58,22 @@ function generate(orgIndex: number): DemoData {
   return {accounts,journals,parties,invoices,treasury,movements,budgets,periods,centers,projects,recurring,installments,statements,members,audit,branches};
 }
 const REQUIRED_COLLECTIONS=['accounts','journals','parties','invoices','treasury','movements','budgets','periods','centers','projects','recurring','installments','statements','members','audit','branches'] as const;
+function hasValidDemoRelations(data:DemoData):boolean {
+ const has=(rows:Item[],id:unknown)=>id==null||id===''||rows.some(row=>row.id===id);
+ return data.accounts.every(account=>has(data.accounts,account.parentId)) &&
+  data.journals.every(j=>Array.isArray(j.lines)&&has(data.periods,j.periodId)&&j.lines.every((line:Item)=>has(data.accounts,line.accountId)&&has(data.centers,line.centerId)&&has(data.projects,line.projectId))) &&
+  data.invoices.every(row=>has(data.parties,row.partyId)&&has(data.journals,row.journalId)) &&
+  data.treasury.every(row=>has(data.accounts,row.accountId)) &&
+  data.movements.every(row=>has(data.treasury,row.sourceId)&&has(data.treasury,row.destinationId)&&has(data.parties,row.partyId)&&has(data.invoices,row.invoiceId)&&has(data.accounts,row.categoryAccountId)) &&
+  data.budgets.every(row=>has(data.accounts,row.accountId)&&has(data.centers,row.centerId)) &&
+  data.installments.every(row=>has(data.invoices,row.invoiceId)) &&
+  data.statements.every(row=>has(data.treasury,row.treasuryId)&&has(data.movements,row.movementId)) &&
+  data.recurring.every(row=>has(data.accounts,row.debitAccountId)&&has(data.accounts,row.creditAccountId));
+}
 function isValidDemoState(value:unknown):value is DemoState {
  if(!value||typeof value!=='object')return false;
  const state=value as DemoState;
- return Object.keys(state).length===DEMO_ORGS.length&&DEMO_ORGS.every(org=>{const data=state[org.id];return !!data&&REQUIRED_COLLECTIONS.every(key=>Array.isArray(data[key])&&data[key].every(row=>!!row&&typeof row==='object'&&row.orgId===org.id))&&data.accounts.length>0&&data.journals.length>0&&data.invoices.length>0;});
+ return Object.keys(state).length===DEMO_ORGS.length&&DEMO_ORGS.every(org=>{const data=state[org.id];return !!data&&REQUIRED_COLLECTIONS.every(key=>Array.isArray(data[key])&&data[key].every(row=>!!row&&typeof row==='object'&&row.orgId===org.id))&&data.accounts.length>0&&data.journals.length>0&&data.invoices.length>0&&hasValidDemoRelations(data);});
 }
 function getState(): DemoState {
  try{const data=localStorage.getItem(KEY);if(data){const parsed:unknown=JSON.parse(data);if(isValidDemoState(parsed))return parsed;}}catch{}
@@ -105,10 +117,10 @@ function overview(c: DemoData):Item {
  const chart=Array.from({length:6},(_,i)=>{const dt=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-5+i,1)),key=iso(dt).slice(0,7),lines=c.journals.filter(j=>j.status==='POSTED'&&j.bookedAt.startsWith(key)).flatMap(j=>j.lines);const r=lines.filter(l=>c.accounts.some(a=>a.id===l.accountId&&a.type==='REVENUE')).reduce<bigint>((n,l)=>n+safe(l.credit)-safe(l.debit),0n),e=lines.filter(l=>c.accounts.some(a=>a.id===l.accountId&&a.type==='EXPENSE')).reduce<bigint>((n,l)=>n+safe(l.debit)-safe(l.credit),0n);return {month:new Intl.DateTimeFormat('fa-IR-u-ca-persian',{month:'short'}).format(dt),revenue:serial(r),expense:serial(e)};});
  return {revenue:serial(revenue),expenses:serial(expenses),profit:serial(revenue-expenses),cashIn:serial(received),cashOut:serial(paid),cashNet:serial(received-paid),overdueCount:overdue.length,overdueBalance:serial(overdue.reduce<bigint>((n,i)=>n+safe(i.total)-safe(i.paid),0n)),overBudget:c.budgets.length>=10?3:0,chart,activity:c.audit.slice(0,8)};
 }
-function validateJournal(j:Item) {
+function validateJournal(j:Item,data:DemoData) {
  if(!Array.isArray(j.lines)||j.lines.length<2)throw new Error('سند حداقل دو ردیف می‌خواهد');
  let deb=0n,cred=0n;
- for(const l of j.lines){const d=safe(l.debit),c=safe(l.credit);if(!l.accountId||d<0n||c<0n||(d===0n&&c===0n)||(d>0n&&c>0n))throw new Error('ردیف سند معتبر نیست');deb+=d;cred+=c;}
+ for(const l of j.lines){const d=safe(l.debit),c=safe(l.credit);if(!l.accountId||!data.accounts.some(a=>a.id===l.accountId&&a.isActive)||!hasValidDemoRelations({...data,journals:[{...j,lines:[l]}]})||d<0n||c<0n||(d===0n&&c===0n)||(d>0n&&c>0n))throw new Error('ردیف سند یا حساب/مرکز/پروژه آن معتبر نیست');deb+=d;cred+=c;}
  if(deb===0n||deb!==cred)throw new Error('سند باید تراز باشد');
 }
 export async function demoApi(path:string,opts?:{method?:string;body?:unknown}):Promise<any> {
@@ -128,18 +140,18 @@ export async function demoApi(path:string,opts?:{method?:string;body?:unknown}):
  const records=data[resource],target=endpoint[1]?records.find(r=>r.id===endpoint[1]):records.find(r=>r.id===body.id);
  if(endpoint[1]&&action){
    if(!target)throw new Error('رکورد آزمایشی یافت نشد');
-   if(action==='post'){if(target.status!=='DRAFT')throw new Error('قبلاً قطعی شده');if(resource==='journals')validateJournal(target);target.status='POSTED';target.number=target.number||`DEMO-${Date.now().toString().slice(-7)}`;}
+   if(action==='post'){if(target.status!=='DRAFT')throw new Error('قبلاً قطعی شده');if(resource==='journals')validateJournal(target,data);target.status='POSTED';target.number=target.number||`DEMO-${Date.now().toString().slice(-7)}`;}
    else if(action==='issue'){if(target.status!=='DRAFT')throw new Error('فاکتور قبلاً صادر شده');target.status='ISSUED';}
    else if(action==='reverse'){if(target.status!=='POSTED')throw new Error('فقط سند قطعی قابل برگشت است');target.status='REVERSED';const rev={...target,id:`demo-reversal-${Date.now()}`,number:`REV-${Date.now().toString().slice(-6)}`,memo:`برگشت سند ${target.number}`,lines:target.lines.map((l:Item)=>({...l,id:`rev-${l.id}`,debit:l.credit,credit:l.debit})),bookedAt:dateShift(0),status:'POSTED',source:'REVERSAL'};records.unshift(rev);}
    else if(action==='close'){target.status='CLOSED';}
    else if(action==='run'){const newJournal={id:`demo-run-${Date.now()}`,orgId,number:`REC-${Date.now().toString().slice(-6)}`,memo:target.name,bookedAt:dateShift(0),status:'POSTED',source:'RECURRING',lines:[{accountId:target.debitAccountId,debit:target.amount,credit:'0'},{accountId:target.creditAccountId,debit:'0',credit:target.amount}]};data.journals.unshift(newJournal);}
-   else if(action==='save'){if(target.status!=='DRAFT')throw new Error('سند قطعی قابل ویرایش نیست');Object.assign(target,body);}
+   else if(action==='save'){if(target.status!=='DRAFT')throw new Error('سند قطعی قابل ویرایش نیست');if(body.id!==undefined&&body.id!==target.id)throw new Error('شناسه رکورد قابل تغییر نیست');const candidate={...target,...body};if(resource==='journals')validateJournal(candidate,data);if(!hasValidDemoRelations({...data,[resource]:records.map(r=>r.id===target.id?candidate:r)}))throw new Error('ارتباط رکورد با اطلاعات همین شرکت معتبر نیست');Object.assign(target,body);}
    else throw new Error('عملیات پشتیبانی نمی‌شود');
    save(state);return target;
  }
  if(method==='POST'){
    const row:Item={...body,id:`demo-new-${resource}-${Date.now()}-${Math.floor(Math.random()*1000)}`,orgId};
-   if(resource==='journals'){row.status='DRAFT';row.lines=(body.lines||[]).map((x:Item,i:number)=>({...x,id:`demo-line-new-${Date.now()}-${i}`}));validateJournal(row);}
+   if(resource==='journals'){row.status='DRAFT';row.lines=(body.lines||[]).map((x:Item,i:number)=>({...x,id:`demo-line-new-${Date.now()}-${i}`}));validateJournal(row,data);}
    if(resource==='invoices'){row.status='DRAFT';row.number=`INV-DEMO-${Date.now().toString().slice(-6)}`;row.total=serial((body.lines||[]).reduce((n:bigint,l:Item)=>n+safe(l.unitPrice)*BigInt(l.quantity||1)-safe(l.discount)+safe(l.tax),0n));row.paid='0';row.party={name:data.parties.find(p=>p.id===row.partyId)?.name||'طرف حساب'};}
    if(resource==='movements')row.status='DRAFT';
    if(resource==='periods')row.status='OPEN';
@@ -147,16 +159,16 @@ export async function demoApi(path:string,opts?:{method?:string;body?:unknown}):
    if(resource==='treasury')row.account={name:data.accounts.find(a=>a.id===row.accountId)?.name||'حساب'};
    if(resource==='budgets')row.account={name:data.accounts.find(a=>a.id===row.accountId)?.name||'هزینه'};
    if(resource==='installments'){row.status='PENDING';row.invoice={number:data.invoices.find(i=>i.id===row.invoiceId)?.number||'نمایشی'};}
-   records.unshift(row);save(state);return row;
+   if(!hasValidDemoRelations({...data,[resource]:[row,...records]}))throw new Error('ارتباط رکورد با اطلاعات همین شرکت معتبر نیست');records.unshift(row);save(state);return row;
  }
  if(method==='PATCH'){
    if(!target)throw new Error('رکورد یافت نشد');
    if(['journals','invoices','movements'].includes(resource)&&target.status!=='DRAFT')throw new Error('رکورد قطعی قابل ویرایش نیست');
-   Object.assign(target,body);if(resource==='statements'&&body.movementId)target.status='MATCHED';save(state);return target;
+   if(body.id!==undefined&&body.id!==target.id)throw new Error('شناسه رکورد قابل تغییر نیست');const candidate={...target,...body};if(!hasValidDemoRelations({...data,[resource]:records.map(r=>r.id===target.id?candidate:r)}))throw new Error('ارتباط رکورد با اطلاعات همین شرکت معتبر نیست');Object.assign(target,body);if(resource==='statements'&&body.movementId)target.status='MATCHED';save(state);return target;
  }
  if(method==='DELETE'){
    if(!target)throw new Error('رکورد یافت نشد');if(['journals','invoices'].includes(resource)&&target.status!=='DRAFT')throw new Error('رکورد قطعی حذف نمی‌شود');
-   data[resource]=records.filter(r=>r.id!==target.id);save(state);return {success:true};
+   const nextData={...data,[resource]:records.filter(r=>r.id!==target.id)};if(!hasValidDemoRelations(nextData))throw new Error('این رکورد در اطلاعات دیگری استفاده شده و قابل حذف نیست');data[resource]=nextData[resource];save(state);return {success:true};
  }
  throw new Error('درخواست نسخه دمو پشتیبانی نمی‌شود');
 }

@@ -32,12 +32,13 @@ test('public edits remain local and never leak across organizations',async()=>{
  assert(!(await demoApi(base+`parties?orgId=${other}`)).some(x=>x.id===n.id));
  resetPublicDemo();assert(!(await demoApi(base+`parties?orgId=${orgId}`)).some(x=>x.id===n.id));
 });
-test('public demo rejects unbalanced journal posting',async()=>{
+test('public demo rejects unbalanced journal edits before saving',async()=>{
  const orgId=DEMO_ORGS[0].id;
  const journals=await demoApi(base+`journals?orgId=${orgId}`),draft=journals.find(j=>j.status==='DRAFT');
  assert(draft,'contains draft');
- await demoApi(`${base}journals/${draft.id}/save`,{method:'POST',body:{orgId,lines:draft.lines.map((l,i)=>({...l,credit:i===1?'1':l.credit}))}});
- await assert.rejects(()=>demoApi(`${base}journals/${draft.id}/post`,{method:'POST',body:{orgId}}),/تراز/);
+ await assert.rejects(()=>demoApi(`${base}journals/${draft.id}/save`,{method:'POST',body:{orgId,lines:draft.lines.map((l,i)=>({...l,credit:i===1?'1':l.credit}))}}),/تراز/);
+ const unchanged=(await demoApi(base+`journals?orgId=${orgId}`)).find(j=>j.id===draft.id);
+ assert.equal(unchanged.status,'DRAFT');assert.equal(unchanged.lines[1].credit,draft.lines[1].credit);
 });
 
 test('trial balance includes prior-period opening balances',async()=>{
@@ -74,6 +75,35 @@ test('public demo rejects cross-organization ownership in every collection',asyn
  }
 });
 
+test('demo rejects cross-organization references and invalid journal account IDs',async()=>{
+ resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id;
+ const localAccounts=await demoApi(base+`accounts?orgId=${org0}`);
+ const foreignAccounts=await demoApi(base+`accounts?orgId=${org1}`);
+ await assert.rejects(()=>demoApi(base+'journals',{method:'POST',body:{orgId:org0,memo:'ارجاع نامعتبر',bookedAt:'2026-12-27',lines:[{accountId:foreignAccounts[0].id,debit:'1000',credit:'0'},{accountId:localAccounts[0].id,debit:'0',credit:'1000'}]}}),/حساب|مرکز|پروژه|ارتباط رکورد/);
+ const invoice=(await demoApi(base+`invoices?orgId=${org0}`))[0];
+ const foreignParty=(await demoApi(base+`parties?orgId=${org1}`))[0];
+ await assert.rejects(()=>demoApi(base+`invoices/${invoice.id}`,{method:'PATCH',body:{orgId:org0,partyId:foreignParty.id}}),/ارتباط رکورد/);
+});
+test('hydration resets demo state when a same-org record points to another organization',async()=>{
+ resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id,key='hesabino_public_demo_v2';
+ await demoApi(base+'parties',{method:'POST',body:{orgId:org0,name:'initialize demo storage',kind:'CUSTOMER'}});
+ const stored=JSON.parse(memory.get(key));
+ stored[org0].invoices[0].partyId=stored[org1].parties[0].id;
+ memory.set(key,JSON.stringify(stored));
+ const rows=await demoApi(base+`invoices?orgId=${org0}`);
+ assert(rows.every(row=>stored[org0].parties.some(p=>p.id===row.partyId)));
+});
+
+test('demo refuses deleting an invoice referenced by movements or installments without resetting local edits',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id;
+ const invoice=(await demoApi(base+`invoices?orgId=${orgId}`))[0];
+ const markerName='local edit survives blocked delete';
+ await demoApi(base+'parties',{method:'POST',body:{orgId,name:markerName,kind:'CUSTOMER'}});
+ await assert.rejects(()=>demoApi(base+`invoices/${invoice.id}`,{method:'DELETE',body:{orgId}}),/قابل حذف نیست/);
+ assert((await demoApi(base+`invoices?orgId=${orgId}`)).some(row=>row.id===invoice.id));
+ assert((await demoApi(base+`parties?orgId=${orgId}`)).some(row=>row.name===markerName));
+});
+
 test('localStorage write failures produce a visible Persian error',async()=>{
  resetPublicDemo();const original=globalThis.localStorage.setItem;globalThis.localStorage.setItem=()=>{throw new Error('quota exceeded');};
  try{await assert.rejects(()=>demoApi(base+'parties',{method:'POST',body:{orgId:DEMO_ORGS[0].id,name:'not saved',kind:'CUSTOMER'}}),/ذخیره تغییرات/);}
@@ -96,4 +126,26 @@ test('demo income report excludes activity before the selected period',async()=>
  for(const j of journals.filter(j=>j.status!=='DRAFT'&&j.bookedAt>=from))for(const l of j.lines){const debit=BigInt(l.debit),credit=BigInt(l.credit);if(types.get(l.accountId)==='REVENUE')revenue+=credit-debit;if(types.get(l.accountId)==='EXPENSE')expenses+=debit-credit;}
  const report=await demoApi(base+`reports?orgId=${orgId}&type=income&from=${from}&to=2100-01-01`);
  assert.equal(BigInt(report.revenue),revenue);assert.equal(BigInt(report.expenses),expenses);assert.equal(BigInt(report.profit),revenue-expenses);
+});
+
+test('demo refuses deleting an account that still has child accounts',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id;
+ const accounts=await demoApi(base+`accounts?orgId=${orgId}`);
+ const parent=accounts[0];
+ const child=await demoApi(base+'accounts',{method:'POST',body:{orgId,code:'9901',name:'حساب فرزند آزمایشی',type:'ASSET',parentId:parent.id}});
+ await assert.rejects(()=>demoApi(base+`accounts/${parent.id}`,{method:'DELETE',body:{orgId}}),/قابل حذف نیست/);
+ const saved=await demoApi(base+`accounts?orgId=${orgId}`);
+ assert(saved.some(row=>row.id===parent.id));
+ assert.equal(saved.find(row=>row.id===child.id).parentId,parent.id);
+});
+
+
+test('demo refuses deleting an account used as a movement category account',async()=>{
+ resetPublicDemo();const orgId=DEMO_ORGS[0].id;
+ const accounts=await demoApi(base+`accounts?orgId=${orgId}`);
+ const category=await demoApi(base+'accounts',{method:'POST',body:{orgId,code:'9902',name:'حساب دسته‌بندی آزمایشی',type:'EXPENSE'}});
+ const movement=await demoApi(base+'movements',{method:'POST',body:{orgId,kind:'PAYMENT',amount:'1000',occurredAt:'2026-12-28',sourceId:(await demoApi(base+`treasury?orgId=${orgId}`))[0].id,categoryAccountId:category.id}});
+ await assert.rejects(()=>demoApi(base+`accounts/${category.id}`,{method:'DELETE',body:{orgId}}),/قابل حذف نیست/);
+ const saved=(await demoApi(base+`movements?orgId=${orgId}`)).find(row=>row.id===movement.id);
+ assert.equal(saved.categoryAccountId,category.id);
 });
