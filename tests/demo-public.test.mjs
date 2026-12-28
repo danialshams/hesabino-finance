@@ -32,12 +32,13 @@ test('public edits remain local and never leak across organizations',async()=>{
  assert(!(await demoApi(base+`parties?orgId=${other}`)).some(x=>x.id===n.id));
  resetPublicDemo();assert(!(await demoApi(base+`parties?orgId=${orgId}`)).some(x=>x.id===n.id));
 });
-test('public demo rejects unbalanced journal posting',async()=>{
+test('public demo rejects unbalanced journal edits before saving',async()=>{
  const orgId=DEMO_ORGS[0].id;
  const journals=await demoApi(base+`journals?orgId=${orgId}`),draft=journals.find(j=>j.status==='DRAFT');
  assert(draft,'contains draft');
- await demoApi(`${base}journals/${draft.id}/save`,{method:'POST',body:{orgId,lines:draft.lines.map((l,i)=>({...l,credit:i===1?'1':l.credit}))}});
- await assert.rejects(()=>demoApi(`${base}journals/${draft.id}/post`,{method:'POST',body:{orgId}}),/تراز/);
+ await assert.rejects(()=>demoApi(`${base}journals/${draft.id}/save`,{method:'POST',body:{orgId,lines:draft.lines.map((l,i)=>({...l,credit:i===1?'1':l.credit}))}}),/تراز/);
+ const unchanged=(await demoApi(base+`journals?orgId=${orgId}`)).find(j=>j.id===draft.id);
+ assert.equal(unchanged.status,'DRAFT');assert.equal(unchanged.lines[1].credit,draft.lines[1].credit);
 });
 
 test('trial balance includes prior-period opening balances',async()=>{
@@ -85,7 +86,7 @@ test('demo rejects cross-organization references and invalid journal account IDs
 });
 test('hydration resets demo state when a same-org record points to another organization',async()=>{
  resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id,key='hesabino_public_demo_v2';
- await demoApi(base+`parties?orgId=${org0}`);
+ await demoApi(base+'parties',{method:'POST',body:{orgId:org0,name:'initialize demo storage',kind:'CUSTOMER'}});
  const stored=JSON.parse(memory.get(key));
  stored[org0].invoices[0].partyId=stored[org1].parties[0].id;
  memory.set(key,JSON.stringify(stored));
