@@ -158,3 +158,21 @@ test('demo refuses deleting an account used as a movement category account',asyn
  const saved=(await demoApi(base+`movements?orgId=${orgId}`)).find(row=>row.id===movement.id);
  assert.equal(saved.categoryAccountId,category.id);
 });
+
+test('demo rejects changing an existing record organization through PATCH',async()=>{
+ resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id;
+ const party=(await demoApi(base+`parties?orgId=${org0}`))[0];
+ await assert.rejects(()=>demoApi(base+`parties/${party.id}`,{method:'PATCH',body:{orgId:org1,name:'cross-org mutation'}}),/سازمان رکورد قابل تغییر نیست/);
+ const saved=(await demoApi(base+`parties?orgId=${org0}`)).find(row=>row.id===party.id);
+ assert.equal(saved.orgId,org0);assert.notEqual(saved.name,'cross-org mutation');
+ assert(!(await demoApi(base+`parties?orgId=${org1}`)).some(row=>row.id===party.id));
+});
+test('demo rejects changing an existing draft journal organization through save',async()=>{
+ resetPublicDemo();const org0=DEMO_ORGS[0].id,org1=DEMO_ORGS[1].id;
+ const draft=(await demoApi(base+`journals?orgId=${org0}`)).find(row=>row.status==='DRAFT');
+ assert(draft);
+ await assert.rejects(()=>demoApi(base+`journals/${draft.id}/save`,{method:'POST',body:{orgId:org1,lines:draft.lines}}),/سازمان رکورد قابل تغییر نیست/);
+ const saved=(await demoApi(base+`journals?orgId=${org0}`)).find(row=>row.id===draft.id);
+ assert.equal(saved.orgId,org0);assert.equal(saved.status,'DRAFT');
+ assert(!(await demoApi(base+`journals?orgId=${org1}`)).some(row=>row.id===draft.id));
+});
