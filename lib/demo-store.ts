@@ -138,7 +138,7 @@ export async function demoApi(path:string,opts?:{method?:string;body?:unknown}):
  if(resource==='reports')return report(data,u.searchParams.get('type')||'trial',u.searchParams);
  if(!data[resource])throw new Error('بخش درخواست‌شده موجود نیست');
  if(method==='GET')return data[resource];
- const records=data[resource],target=endpoint[1]?records.find(r=>r.id===endpoint[1]):records.find(r=>r.id===body.id);
+ const records=data[resource],target=endpoint[1]?records.find(r=>r.id===endpoint[1]):records.find(r=>r.id===body.id);if(endpoint[1]&&!target&&DEMO_ORGS.some(org=>org.id!==orgId&&state[org.id]?.[resource]?.some(row=>row.id===endpoint[1])))throw new Error('این رکورد متعلق به شرکت دیگری است');
  if(endpoint[1]&&action){
    if(!target)throw new Error('رکورد آزمایشی یافت نشد');
    if(action==='post'){if(target.status!=='DRAFT')throw new Error('قبلاً قطعی شده');if(resource==='journals')validateJournal(target,data);target.status='POSTED';target.number=target.number||`DEMO-${Date.now().toString().slice(-7)}`;}
