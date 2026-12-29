@@ -146,7 +146,7 @@ export async function demoApi(path:string,opts?:{method?:string;body?:unknown}):
    else if(action==='reverse'){if(target.status!=='POSTED')throw new Error('فقط سند قطعی قابل برگشت است');target.status='REVERSED';const rev={...target,id:`demo-reversal-${Date.now()}`,number:`REV-${Date.now().toString().slice(-6)}`,memo:`برگشت سند ${target.number}`,lines:target.lines.map((l:Item)=>({...l,id:`rev-${l.id}`,debit:l.credit,credit:l.debit})),bookedAt:dateShift(0),status:'POSTED',source:'REVERSAL'};records.unshift(rev);}
    else if(action==='close'){target.status='CLOSED';}
    else if(action==='run'){const newJournal={id:`demo-run-${Date.now()}`,orgId,number:`REC-${Date.now().toString().slice(-6)}`,memo:target.name,bookedAt:dateShift(0),status:'POSTED',source:'RECURRING',lines:[{accountId:target.debitAccountId,debit:target.amount,credit:'0'},{accountId:target.creditAccountId,debit:'0',credit:target.amount}]};data.journals.unshift(newJournal);}
-   else if(action==='save'){if(target.status!=='DRAFT')throw new Error('سند قطعی قابل ویرایش نیست');if(body.id!==undefined&&body.id!==target.id)throw new Error('شناسه رکورد قابل تغییر نیست');const candidate={...target,...body};if(resource==='journals')validateJournal(candidate,data);if(!hasValidDemoRelations({...data,[resource]:records.map(r=>r.id===target.id?candidate:r)}))throw new Error('ارتباط رکورد با اطلاعات همین شرکت معتبر نیست');Object.assign(target,body);}
+   else if(action==='save'){if(target.status!=='DRAFT')throw new Error('سند قطعی قابل ویرایش نیست');if(body.id!==undefined&&body.id!==target.id)throw new Error('شناسه رکورد قابل تغییر نیست');if(body.orgId!==undefined&&body.orgId!==orgId)throw new Error('سازمان رکورد قابل تغییر نیست');const candidate={...target,...body,orgId};if(resource==='journals')validateJournal(candidate,data);if(!hasValidDemoRelations({...data,[resource]:records.map(r=>r.id===target.id?candidate:r)}))throw new Error('ارتباط رکورد با اطلاعات همین شرکت معتبر نیست');Object.assign(target,{...body,orgId});}
    else throw new Error('عملیات پشتیبانی نمی‌شود');
    save(state);return target;
  }
@@ -165,7 +165,7 @@ export async function demoApi(path:string,opts?:{method?:string;body?:unknown}):
  if(method==='PATCH'){
    if(!target)throw new Error('رکورد یافت نشد');
    if(['journals','invoices','movements'].includes(resource)&&target.status!=='DRAFT')throw new Error('رکورد قطعی قابل ویرایش نیست');
-   if(body.id!==undefined&&body.id!==target.id)throw new Error('شناسه رکورد قابل تغییر نیست');const candidate={...target,...body};if(!hasValidDemoRelations({...data,[resource]:records.map(r=>r.id===target.id?candidate:r)}))throw new Error('ارتباط رکورد با اطلاعات همین شرکت معتبر نیست');Object.assign(target,body);if(resource==='statements'&&body.movementId)target.status='MATCHED';save(state);return target;
+   if(body.id!==undefined&&body.id!==target.id)throw new Error('شناسه رکورد قابل تغییر نیست');if(body.orgId!==undefined&&body.orgId!==orgId)throw new Error('سازمان رکورد قابل تغییر نیست');const candidate={...target,...body,orgId};if(!hasValidDemoRelations({...data,[resource]:records.map(r=>r.id===target.id?candidate:r)}))throw new Error('ارتباط رکورد با اطلاعات همین شرکت معتبر نیست');Object.assign(target,{...body,orgId});if(resource==='statements'&&body.movementId)target.status='MATCHED';save(state);return target;
  }
  if(method==='DELETE'){
    if(!target)throw new Error('رکورد یافت نشد');if(['journals','invoices'].includes(resource)&&target.status!=='DRAFT')throw new Error('رکورد قطعی حذف نمی‌شود');
